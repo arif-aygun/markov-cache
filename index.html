@@ -1,0 +1,2682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Markov Cache | Predictive API Prefetch Simulation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  --bg: #f5f7fa;
+  --panel: #f7f9fc;
+  --surface: #ffffff;
+  --border: #dce3ec;
+  --border-soft: #edf2f8;
+  --blue: #4a80c4;
+  --blue-dark: #3a6eb4;
+  --blue-soft: #eaf0f8;
+  --coral: #d4706a;
+  --coral-soft: #fff0ee;
+  --green: #4a9e72;
+  --green-soft: #e8f5ee;
+  --red: #e74c3c;
+  --text: #1e2c3a;
+  --muted: #7a8ea0;
+  --faint: #5a7290;
+  --ink-soft: #c8d4df;
+  --left-width: clamp(300px, 22vw, 430px);
+  --stats-height: 104px;
+  --graph-track: 58fr;
+  --chart-track: 42fr;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  letter-spacing: 0;
+}
+
+button, input { font: inherit; }
+button { border-radius: 4px; }
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.72), rgba(245,247,250,0.2) 180px),
+    var(--bg);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 0 24px;
+  background: rgba(247, 249, 252, 0.94);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.topbar-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.topbar-title span {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.info-btn {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+  transition: all 0.18s ease;
+}
+
+.info-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.phases {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+}
+
+.phase {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 132px;
+  min-height: 38px;
+  padding: 0 18px;
+  border: 1px solid var(--border);
+  border-bottom: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0;
+  box-shadow: 0 6px 16px rgba(74, 128, 196, 0.05);
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.phase:hover { background: rgba(234, 240, 248, 0.55); color: var(--blue); }
+.phase.active {
+  color: var(--blue);
+  border-color: rgba(74, 128, 196, 0.42);
+  border-bottom-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 10px 24px rgba(74, 128, 196, 0.12);
+}
+.phase.done {
+  color: var(--green);
+  border-color: rgba(74, 158, 114, 0.32);
+  background: var(--green-soft);
+}
+.phase.locked { opacity: 0.45; cursor: not-allowed; }
+.phase.locked:hover { background: transparent; color: var(--muted); }
+
+.main {
+  display: grid;
+  grid-template-columns: var(--left-width) 8px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.layout-resizer {
+  position: relative;
+  z-index: 4;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.layout-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.layout-resizer:hover::before,
+.layout-resizer.dragging::before {
+  background: rgba(74, 128, 196, 0.32);
+  box-shadow: 0 0 0 1px rgba(74, 128, 196, 0.15);
+}
+
+.left {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+.left-section {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.section-label {
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.right {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 8px var(--stats-height);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.graph-area {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  padding: 16px 22px 0;
+}
+
+.graph-wrap {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+#graph-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.chart-wrap {
+  display: none;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 14px 10px;
+}
+
+.chart-wrap canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.graph-area.sim-mode {
+  grid-template-rows: auto minmax(150px, var(--graph-track)) 8px minmax(130px, var(--chart-track));
+}
+
+.graph-area.sim-mode .chart-wrap { display: block; }
+
+.section-resizer {
+  display: none;
+  position: relative;
+  z-index: 4;
+  min-height: 8px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.graph-area.sim-mode .section-resizer { display: block; }
+
+.section-resizer::before,
+.stats-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  border-radius: 999px;
+  background: transparent;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.section-resizer:hover::before,
+.section-resizer.dragging::before,
+.stats-resizer:hover::before,
+.stats-resizer.dragging::before {
+  background: rgba(74, 128, 196, 0.32);
+  box-shadow: 0 0 0 1px rgba(74, 128, 196, 0.15);
+}
+
+.stats-resizer {
+  position: relative;
+  z-index: 4;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.stats-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+  border-top: 1px solid var(--border);
+  min-height: 0;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.stat {
+  min-width: 0;
+  padding: 12px 20px;
+  border-right: 1px solid var(--border);
+}
+
+.stat:last-child { border-right: 0; }
+.stat-label {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-value.blue { color: var(--blue); }
+.stat-value.coral { color: var(--coral); }
+.stat-value.green { color: var(--green); }
+.stat-sub {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.matrix-grid {
+  display: grid;
+  grid-template-columns: 52px repeat(3, minmax(46px, 1fr));
+  column-gap: 4px;
+  row-gap: 3px;
+}
+
+.mh {
+  padding: 0 0 7px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+.mr {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 36px;
+  padding-right: 6px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.mc {
+  width: 100%;
+  height: 36px;
+  padding: 7px 2px;
+  border: 0;
+  border-bottom: 1.5px solid var(--border);
+  outline: 0;
+  background: transparent;
+  color: var(--blue);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.mc:focus { border-bottom-color: var(--blue); background: var(--blue-soft); }
+.mc.invalid { border-bottom-color: var(--red); color: var(--red); }
+
+.sums-row {
+  display: grid;
+  grid-template-columns: 52px repeat(3, minmax(46px, 1fr));
+  column-gap: 4px;
+  margin-top: 8px;
+}
+
+.sum-val {
+  color: var(--green);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.sum-val.bad { color: var(--red); }
+
+.matrix-error {
+  min-height: 16px;
+  margin-top: 8px;
+  color: var(--red);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.run-btn {
+  display: block;
+  width: calc(100% - 48px);
+  margin: 0 24px;
+  padding: 11px;
+  border: 0;
+  background: var(--blue);
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-align: center;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.run-btn:hover { background: var(--blue-dark); }
+.run-btn:active { transform: translateY(1px); }
+.run-btn:disabled { background: #a0b4c8; cursor: not-allowed; transform: none; }
+
+.secondary-btn {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  transition: all 0.15s ease;
+}
+
+.secondary-btn:hover { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+
+.advanced-toggle {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.advanced-toggle:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.advanced-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.paper-mode-note {
+  padding: 10px 12px;
+  border: 1px solid rgba(74, 158, 114, 0.24);
+  border-radius: 6px;
+  background: var(--green-soft);
+  color: #407a5c;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-btn {
+  flex: 1 1 138px;
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  transition: all 0.15s ease;
+}
+
+.preset-btn:hover { border-color: var(--blue); color: var(--blue); background: var(--blue-soft); }
+
+.endpoint-control {
+  display: grid;
+  grid-template-columns: 1fr 92px;
+  gap: 12px;
+  align-items: center;
+}
+
+.endpoint-copy {
+  color: var(--faint);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.endpoint-count {
+  width: 100%;
+  height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--blue);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+  outline: none;
+}
+
+.endpoint-count:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(74, 128, 196, 0.12);
+}
+
+.matrix-scroll {
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.col-note {
+  padding: 16px 24px;
+  border-top: 1px solid var(--border-soft);
+  color: #6a8096;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.col-note strong { color: var(--blue); font-weight: 800; }
+
+.iter-header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.iter-pill {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 9px;
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.iter-log {
+  height: 280px;
+  overflow-y: auto;
+  background: #f0f4f8;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 8px 10px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  line-height: 1.9;
+}
+
+.log-line { color: #71869a; white-space: nowrap; }
+.log-line.current { color: var(--blue); font-weight: 600; }
+.log-line.converged { color: var(--green); font-weight: 700; }
+
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.result-table th {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.result-table td {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text);
+}
+
+.result-table tr.cached td { color: var(--blue); font-weight: 700; }
+.mono { font-family: "IBM Plex Mono", monospace; }
+
+.sim-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.speed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.speed-label {
+  min-width: 80px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.speed-slider {
+  flex: 1;
+  accent-color: var(--blue);
+}
+
+.mode-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 62px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.mode-option input {
+  margin-top: 2px;
+  accent-color: var(--blue);
+}
+
+.mode-option strong {
+  display: block;
+  color: var(--text);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.live-url {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.live-url.active { display: flex; }
+
+.live-url input {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  padding: 8px 9px;
+  outline: none;
+}
+
+.live-url input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(74, 128, 196, 0.12);
+}
+
+.custom-backend-guard {
+  display: none;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #f3d1ce;
+  border-radius: 6px;
+  background: #fff7f6;
+  color: #9f504b;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.custom-backend-guard.active {
+  display: grid;
+}
+
+.custom-backend-guard strong {
+  color: #8d4541;
+}
+
+.custom-backend-guard label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #7f4642;
+  font-weight: 800;
+}
+
+.custom-backend-guard input {
+  width: auto;
+  min-height: auto;
+  margin-top: 2px;
+  accent-color: var(--coral);
+}
+
+.control-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.sim-btn {
+  width: 100%;
+  padding: 11px;
+  border: 1px solid var(--blue);
+  background: transparent;
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  transition: all 0.15s ease;
+}
+
+.sim-btn:hover { background: var(--blue-soft); }
+.sim-btn.stop { border-color: var(--coral); color: var(--coral); }
+.sim-btn.stop:hover { background: #f8efee; }
+
+.sim-log {
+  height: 200px;
+  min-height: 0;
+  overflow-y: auto;
+  background: #f0f4f8;
+  padding: 8px 12px;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  line-height: 2.05;
+}
+
+.sim-log div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-log .hit { color: var(--green); }
+.sim-log .miss { color: var(--coral); }
+
+.sim-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 14px 24px;
+  background: rgba(255, 255, 255, 0.42);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.sim-metric {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sim-metric-label {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sim-metric-value {
+  overflow: hidden;
+  color: var(--text);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 18px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-metric-value.normal { color: var(--coral); }
+.sim-metric-value.prefetch { color: var(--green); }
+.sim-metric-value.saved { color: var(--blue); }
+
+.sim-status {
+  padding: 10px 24px 0;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sim-result {
+  display: none;
+  padding: 8px 24px 14px;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.node-label {
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.node-prob, .edge-label {
+  font-family: "IBM Plex Mono", monospace;
+  pointer-events: none;
+}
+
+.edge-label {
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+
+.cache-badge {
+  font-family: "Plus Jakarta Sans", sans-serif;
+  font-weight: 800;
+  pointer-events: none;
+}
+
+.empty-chart {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(30, 44, 58, 0.34);
+}
+
+.modal-backdrop.open { display: flex; }
+
+.modal {
+  width: min(760px, 100%);
+  max-height: min(82vh, 760px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 24px 70px rgba(30, 44, 58, 0.22);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.modal-title {
+  color: var(--text);
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.modal-close {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.modal-close:hover {
+  border-color: var(--coral);
+  color: var(--coral);
+  background: var(--coral-soft);
+}
+
+.modal-body {
+  display: grid;
+  gap: 18px;
+  padding: 22px 24px 24px;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.modal-body h3 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.modal-body p { margin: 0; }
+
+.modal-body ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.modal-body li { margin: 5px 0; }
+
+.modal-note {
+  padding: 12px 14px;
+  border: 1px solid #f3d1ce;
+  border-radius: 6px;
+  background: #fff7f6;
+  color: #9f504b;
+  font-weight: 700;
+}
+
+@media (max-width: 860px) {
+  body {
+    overflow: auto;
+  }
+
+  .app {
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .topbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px 0;
+  }
+
+  .topbar-title { white-space: normal; line-height: 1.45; }
+  .topbar-actions { width: 100%; flex-direction: column; align-items: stretch; }
+  .info-btn { width: 100%; }
+  .phases { width: 100%; height: auto; gap: 6px; }
+  .phase { flex: 1; min-width: 0; min-height: 40px; padding: 0 8px; font-size: 12px; }
+
+  .main {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+
+  .layout-resizer,
+  .section-resizer,
+  .stats-resizer {
+    display: none !important;
+  }
+
+  .left {
+    min-height: auto;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .right { min-height: 620px; }
+  .graph-area { padding: 16px; }
+  .stats-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(2) { border-right: 0; }
+  .stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="topbar-title">Markov Cache | <span>Predictive API Prefetch Simulation</span></div>
+    <div class="topbar-actions">
+      <button class="info-btn" type="button" onclick="openInfoModal()">About & limits</button>
+      <nav class="phases" aria-label="Simulation phases">
+        <button class="phase active" id="phase-tab-1" type="button" onclick="goToPhase(1)">1 Matrix</button>
+        <button class="phase locked" id="phase-tab-2" type="button" onclick="goToPhase(2)">2 Converge</button>
+        <button class="phase locked" id="phase-tab-3" type="button" onclick="goToPhase(3)">3 Simulate</button>
+      </nav>
+    </div>
+  </header>
+  <main class="main">
+    <aside class="left" id="left-panel" aria-live="polite"></aside>
+    <div class="layout-resizer" id="left-resizer" role="separator" aria-orientation="vertical" aria-label="Resize controls panel"></div>
+    <section class="right">
+      <div class="graph-area" id="graph-area">
+        <div class="section-label" id="graph-label">Markov Chain - edit matrix to update</div>
+        <div class="graph-wrap">
+          <svg id="graph-svg" role="img" aria-label="Markov transition graph"></svg>
+        </div>
+        <div class="section-resizer" id="graph-chart-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize graph and chart"></div>
+        <div class="chart-wrap" id="chart-wrap">
+          <canvas id="latency-chart" aria-label="Instant request latency chart"></canvas>
+        </div>
+      </div>
+      <div class="stats-resizer" id="stats-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize summary metrics"></div>
+      <div class="stats-bar" id="stats-bar">
+        <div class="stat"><div class="stat-label">1. Convergence</div><div class="stat-value blue" id="stat-k">-</div><div class="stat-sub" id="stat-delta">run power iteration</div></div>
+        <div class="stat"><div class="stat-label">2. Prefetch Cache</div><div class="stat-value" id="stat-cache">2 / 3</div><div class="stat-sub" id="stat-cache-sub">/messages | /feed</div></div>
+        <div class="stat"><div class="stat-label">3. Prefetch Avg</div><div class="stat-value blue" id="stat-latency">-</div><div class="stat-sub">average cached request latency</div></div>
+        <div class="stat"><div class="stat-label">4. Saved vs Normal</div><div class="stat-value coral" id="stat-saved">-</div><div class="stat-sub" id="stat-saved-sub">complete simulation</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-modal-title" onclick="closeInfoModal(event)">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-head">
+      <div class="modal-title" id="info-modal-title">What This App Demonstrates</div>
+      <button class="modal-close" type="button" onclick="closeInfoModal()" aria-label="Close about dialog">x</button>
+    </div>
+    <div class="modal-body">
+      <section>
+        <h3>Core Idea</h3>
+        <p>This app models user navigation as a Markov chain. The transition matrix estimates where a user is likely to go next. Power iteration finds the long-run steady-state distribution. By default, the simulation caches the top endpoints from that steady-state vector, matching the paper method.</p>
+      </section>
+      <section>
+        <h3>What Is Real</h3>
+        <ul>
+          <li>Live mode sends real browser GET requests to the backend probe endpoint.</li>
+          <li>The backend keeps an automatic in-memory cache for warmed responses.</li>
+          <li>Repeated requests for the same endpoint return the same stable payload.</li>
+          <li>The visible latency difference generally comes from upstream delay versus server memory-cache reads.</li>
+          <li>The default cache policy is fixed for the whole run after convergence.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>What Is Simulated</h3>
+        <ul>
+          <li>The backend payloads are synthetic benchmark resources, not a real production database.</li>
+          <li>Upstream latency is controlled by the test server, with small timing jitter.</li>
+          <li>User navigation is sampled from the matrix, not collected from real visitors.</li>
+          <li>Cloudflare Pages Functions may keep in-memory cache per isolate, so cache persistence is not globally guaranteed.</li>
+          <li>The dynamic next-step cache policy is an optional extension, not the paper's steady-state cache method.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>Warnings</h3>
+        <div class="modal-note">Do not present this as an exact production benchmark. It is a controlled educational benchmark for comparing request paths under the same payload model.</div>
+        <ul>
+          <li>Real systems need eviction policy, invalidation, auth-aware cache keys, rate limits, and stale-data handling.</li>
+          <li>Network timing depends on browser, hosting region, cold starts, local machine load, and CDN behavior.</li>
+          <li>Custom backend URLs should be used only by people who own that endpoint or have permission to send repeated test requests.</li>
+          <li>Higher cache budget usually improves hit rate but increases memory use and stale-data risk.</li>
+          <li>Prefetching helps only when predictions are good enough to offset extra backend work.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+// -- STATE ---------------------------------------------------------------
+const BASE_ENDPOINTS = [
+  "/feed",
+  "/messages",
+  "/settings",
+  "/search",
+  "/profile",
+  "/checkout",
+  "/notifications",
+  "/help"
+];
+const DEFAULT_MATRIX = [
+  [0.5, 0.2, 0.3],
+  [0.3, 0.8, 0.3],
+  [0.2, 0.0, 0.4]
+];
+const CONVERGENCE_TOLERANCE = 0.00000001;
+let ENDPOINTS = createEndpoints(3);
+
+const state = {
+  phase: 1,
+  endpointCount: 3,
+  cacheSlots: 2,
+  matrix: createDefaultMatrix(3),
+  steadyState: null,
+  cachedIndices: [],
+  unlockedPhase: 1,
+  simRunning: false,
+  simStep: 0,
+  simTotalSteps: 30,
+  simCurrentNode: 0,
+  simIntervalId: null,
+  simSpeedMs: 400,
+  cachePolicy: "steady",
+  requestMode: "synthetic",
+  liveUrlTemplate: "",
+  customBackendAccepted: false,
+  advancedOptionsOpen: false,
+  liveResponseCache: {},
+  simRunId: 0,
+  normalLatencies: [],
+  prefetchLatencies: [],
+  latencyChart: null,
+  iterationRunId: 0,
+  layoutFrame: null
+};
+
+function setState(patch) {
+  Object.assign(state, patch);
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function refreshResizableVisuals() {
+  if (state.layoutFrame) cancelAnimationFrame(state.layoutFrame);
+  const frame = requestAnimationFrame(() => {
+    updateGraph(state.steadyState);
+    if (state.latencyChart) state.latencyChart.resize();
+    setState({ layoutFrame: null });
+  });
+  setState({ layoutFrame: frame });
+}
+
+function bindResizer(handle, onMove) {
+  if (!handle) return;
+  handle.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    const start = onMove("start", event);
+    if (!start) return;
+    handle.classList.add("dragging");
+    handle.setPointerCapture(event.pointerId);
+
+    const move = moveEvent => {
+      onMove("move", moveEvent, start);
+      refreshResizableVisuals();
+    };
+    const done = doneEvent => {
+      handle.classList.remove("dragging");
+      handle.releasePointerCapture(doneEvent.pointerId);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", done);
+      refreshResizableVisuals();
+    };
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", done, { once: true });
+  });
+}
+
+function initLayoutResizers() {
+  bindResizer(document.getElementById("left-resizer"), (phase, event, start) => {
+    const main = document.querySelector(".main");
+    if (!main) return null;
+    const rect = main.getBoundingClientRect();
+    if (phase === "start") return { rect };
+    const max = Math.min(560, rect.width * 0.42);
+    const width = clamp(event.clientX - start.rect.left, 280, max);
+    document.documentElement.style.setProperty("--left-width", `${width}px`);
+  });
+
+  bindResizer(document.getElementById("graph-chart-resizer"), (phase, event, start) => {
+    const graph = document.querySelector(".graph-wrap");
+    const chart = document.getElementById("chart-wrap");
+    if (!graph || !chart) return null;
+    if (phase === "start") {
+      const graphRect = graph.getBoundingClientRect();
+      const chartRect = chart.getBoundingClientRect();
+      return {
+        y: event.clientY,
+        graphHeight: graphRect.height,
+        chartHeight: chartRect.height
+      };
+    }
+    const total = start.graphHeight + start.chartHeight;
+    const graphHeight = clamp(start.graphHeight + event.clientY - start.y, 150, Math.max(160, total - 130));
+    const chartHeight = Math.max(130, total - graphHeight);
+    document.documentElement.style.setProperty("--graph-track", `${Math.round(graphHeight)}fr`);
+    document.documentElement.style.setProperty("--chart-track", `${Math.round(chartHeight)}fr`);
+  });
+
+  bindResizer(document.getElementById("stats-resizer"), (phase, event, start) => {
+    const right = document.querySelector(".right");
+    if (!right) return null;
+    const rect = right.getBoundingClientRect();
+    if (phase === "start") return { rect };
+    const height = clamp(start.rect.bottom - event.clientY, 72, Math.min(190, start.rect.height * 0.34));
+    document.documentElement.style.setProperty("--stats-height", `${Math.round(height)}px`);
+  });
+}
+
+function openInfoModal() {
+  const modal = document.getElementById("info-modal");
+  if (modal) modal.classList.add("open");
+}
+
+function closeInfoModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  const modal = document.getElementById("info-modal");
+  if (modal) modal.classList.remove("open");
+}
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeInfoModal();
+});
+
+function escapeAttribute(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("\"", "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function createEndpoints(count) {
+  return Array.from({ length: count }, (_, index) => BASE_ENDPOINTS[index] || `/api-${index + 1}`);
+}
+
+function cloneMatrix(matrix) {
+  return matrix.map(row => [...row]);
+}
+
+function createUniformMatrix(count) {
+  const base = Math.floor((1 / count) * 100) / 100;
+  const P = Array.from({ length: count }, () => Array(count).fill(base));
+  for (let j = 0; j < count; j++) {
+    const diff = 1 - P.reduce((sum, row) => sum + row[j], 0);
+    P[0][j] = Math.round((P[0][j] + diff) * 100) / 100;
+  }
+  return P;
+}
+
+function createStickyMatrix(count) {
+  const stay = Math.max(0.5, Math.min(0.9, 1 - 0.1 * (count - 1)));
+  const move = count > 1 ? (1 - stay) / (count - 1) : 0;
+  const P = Array.from({ length: count }, () => Array(count).fill(0));
+  for (let j = 0; j < count; j++) {
+    for (let i = 0; i < count; i++) {
+      P[i][j] = i === j ? stay : move;
+    }
+    const rounded = P.map(row => Math.round(row[j] * 100) / 100);
+    for (let i = 0; i < count; i++) P[i][j] = rounded[i];
+    const diff = 1 - P.reduce((sum, row) => sum + row[j], 0);
+    P[j][j] = Math.round((P[j][j] + diff) * 100) / 100;
+  }
+  return P;
+}
+
+function createRandomMatrix(count) {
+  const P = Array.from({ length: count }, () => Array(count).fill(0));
+  for (let j = 0; j < count; j++) {
+    const raw = Array.from({ length: count }, (_, i) => Math.random() + (i === j ? 0.25 : 0));
+    const sum = raw.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < count; i++) {
+      P[i][j] = Math.round((raw[i] / sum) * 100) / 100;
+    }
+    const diff = 1 - P.reduce((s, row) => s + row[j], 0);
+    const largest = P.map((row, i) => ({ value: row[j], i })).sort((a, b) => b.value - a.value)[0].i;
+    P[largest][j] = Math.round((P[largest][j] + diff) * 100) / 100;
+  }
+  return P;
+}
+
+function createDefaultMatrix(count) {
+  return count === 3 ? cloneMatrix(DEFAULT_MATRIX) : createStickyMatrix(count);
+}
+
+function getCacheSlotCount() {
+  return Math.max(1, Math.min(state.cacheSlots, ENDPOINTS.length));
+}
+
+function getPredictedCacheIndices(currentIdx) {
+  return state.matrix
+    .map((row, index) => ({ index, probability: row[currentIdx] ?? 0 }))
+    .sort((a, b) => b.probability - a.probability)
+    .slice(0, getCacheSlotCount())
+    .map(item => item.index);
+}
+
+function getSteadyStateCacheIndices() {
+  const steadyState = state.steadyState || powerIterate(state.matrix).steadyState;
+  return getTopCacheIndices(steadyState, getCacheSlotCount());
+}
+
+function getCacheIndicesForPolicy(currentIdx = state.simCurrentNode) {
+  return state.cachePolicy === "dynamic"
+    ? getPredictedCacheIndices(currentIdx)
+    : getSteadyStateCacheIndices();
+}
+
+function cachePolicyName() {
+  return state.cachePolicy === "dynamic"
+    ? "dynamic next-step"
+    : "steady-state top K";
+}
+
+function cachePolicyDescription() {
+  return state.cachePolicy === "dynamic"
+    ? "Dynamic extension: cache warms the top K endpoints predicted from the current page, so the active cache may change during the run."
+    : "Paper method: cache warms the top K endpoints from the steady-state eigenvector and keeps that cache fixed during the run.";
+}
+
+function setActiveCacheIndices(indices) {
+  setState({ cachedIndices: indices });
+  const statCache = document.getElementById("stat-cache");
+  const statCacheSub = document.getElementById("stat-cache-sub");
+  if (statCache) statCache.textContent = `${getCacheSlotCount()} / ${ENDPOINTS.length}`;
+  if (statCacheSub) statCacheSub.textContent = indices.map(i => ENDPOINTS[i]).join(" | ");
+  updateGraph(state.steadyState);
+}
+
+function formatDelta(value) {
+  return value
+    .toFixed(10)
+    .replace(/0+$/, "")
+    .replace(/\.$/, "");
+}
+
+// -- ALGORITHM -----------------------------------------------------------
+function powerIterate(P, maxIter = 500, tol = CONVERGENCE_TOLERANCE) {
+  const n = P.length;
+  let v = Array(n).fill(1 / n);
+  const steps = [{ k: 0, v: [...v], delta: null }];
+
+  for (let k = 1; k <= maxIter; k++) {
+    const w = Array(n).fill(0);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        w[i] += P[i][j] * v[j];
+      }
+    }
+
+    const norm = w.reduce((sum, value) => sum + Math.abs(value), 0);
+    const vNew = norm > 0 ? w.map(value => value / norm) : Array(n).fill(1 / n);
+    const delta = vNew.reduce((sum, value, i) => sum + Math.abs(value - v[i]), 0);
+    v = vNew;
+    steps.push({ k, v: [...v], delta });
+
+    if (delta < tol) {
+      return { steadyState: v, iterations: k, converged: true, steps };
+    }
+  }
+
+  return { steadyState: v, iterations: maxIter, converged: false, steps };
+}
+
+function sampleNext(P, currentIdx) {
+  const column = P.map(row => row[currentIdx]);
+  const r = Math.random();
+  let cumulative = 0;
+
+  for (let i = 0; i < column.length; i++) {
+    cumulative += column[i];
+    if (r <= cumulative) return i;
+  }
+
+  return column.length - 1;
+}
+
+function getLatency(idx, cachedIndices) {
+  const noise = Math.round((Math.random() - 0.5) * 40);
+  const base = cachedIndices.includes(idx) ? 5 : 150;
+  return Math.max(1, base + noise);
+}
+
+function getSyntheticLatency(idx, cachedIndices) {
+  return {
+    latency: getLatency(idx, cachedIndices),
+    source: cachedIndices.includes(idx) ? "HIT" : "MISS",
+    status: "model",
+    error: false
+  };
+}
+
+function defaultLiveUrlTemplate() {
+  return "/api/probe?endpoint={endpoint}&strategy={strategy}&step={step}&run={run}&nonce={nonce}";
+}
+
+function getLiveUrlTemplate() {
+  return state.liveUrlTemplate || defaultLiveUrlTemplate();
+}
+
+function fillLiveUrlTemplate(template, idx = 0, strategy = "normal", step = 0) {
+  const nonce = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return template
+    .replaceAll("{endpoint}", encodeURIComponent(endpointToken(idx)))
+    .replaceAll("{endpointPath}", encodeURIComponent(ENDPOINTS[idx]))
+    .replaceAll("{strategy}", encodeURIComponent(strategy))
+    .replaceAll("{step}", encodeURIComponent(String(step)))
+    .replaceAll("{run}", encodeURIComponent(String(state.simRunId || 0)))
+    .replaceAll("{nonce}", encodeURIComponent(nonce));
+}
+
+function getLiveUrlSafety(template = getLiveUrlTemplate()) {
+  let url;
+  try {
+    url = new URL(fillLiveUrlTemplate(template), window.location.href);
+  } catch (_) {
+    return {
+      valid: false,
+      requiresConsent: true,
+      label: "Invalid URL template",
+      message: "Use a valid http(s) URL or the built-in /api/probe path."
+    };
+  }
+
+  const validProtocol = url.protocol === "http:" || url.protocol === "https:";
+  const sameOriginProbe = url.origin === window.location.origin && url.pathname === "/api/probe";
+  if (!validProtocol) {
+    return {
+      valid: false,
+      requiresConsent: true,
+      label: "Blocked URL protocol",
+      message: "Only http and https probe URLs are allowed."
+    };
+  }
+  if (url.username || url.password) {
+    return {
+      valid: false,
+      requiresConsent: true,
+      label: "Blocked embedded credentials",
+      message: "Do not put usernames, passwords, tokens, or secrets in the probe URL."
+    };
+  }
+
+  if (sameOriginProbe) {
+    return {
+      valid: true,
+      requiresConsent: false,
+      label: "Built-in benchmark endpoint",
+      message: "Safe demo mode: requests stay on this site and use the controlled benchmark backend."
+    };
+  }
+
+  return {
+    valid: true,
+    requiresConsent: true,
+    label: "Custom backend endpoint",
+    message: "Custom mode will send repeated GET requests to this URL without cookies or browser credentials."
+  };
+}
+
+function endpointToken(idx) {
+  return ENDPOINTS[idx].replace(/^\//, "");
+}
+
+function buildLiveUrl(idx, strategy, step) {
+  return fillLiveUrlTemplate(getLiveUrlTemplate(), idx, strategy, step);
+}
+
+async function measureLiveRequest(idx, strategy, step) {
+  const url = buildLiveUrl(idx, strategy, step);
+  const started = performance.now();
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "follow",
+      referrerPolicy: "no-referrer"
+    });
+    const text = await response.text();
+    let body = null;
+    try { body = JSON.parse(text); } catch (_) { body = null; }
+    const cacheLabel = body?.cache ? ` ${body.cache}` : "";
+    const sourceLabel = body?.source ? `/${body.source}` : "";
+    return {
+      latency: Math.max(1, Math.round(performance.now() - started)),
+      source: strategy,
+      status: `${response.status}${cacheLabel}${sourceLabel}`,
+      ok: response.ok,
+      error: false
+    };
+  } catch (error) {
+    return {
+      latency: Math.max(1, Math.round(performance.now() - started)),
+      source: strategy,
+      status: "ERR",
+      ok: false,
+      error: true
+    };
+  }
+}
+
+function validateMatrix(P) {
+  const n = P[0].length;
+  return Array.from({ length: n }, (_, j) => P.reduce((sum, row) => sum + row[j], 0));
+}
+
+function getTopCacheIndices(steadyState, slots = 2) {
+  return steadyState
+    .map((probability, index) => ({ probability, index }))
+    .sort((a, b) => b.probability - a.probability)
+    .slice(0, slots)
+    .map(item => item.index);
+}
+
+// -- GRAPH ---------------------------------------------------------------
+let graphSvg;
+let graphLayer;
+let edgeLayer;
+let nodeLayer;
+
+const NODE_COLORS = [
+  { stroke: "#4a80c4", fill: "#eaf0f8", text: "#315f96" },
+  { stroke: "#d4706a", fill: "#fff0ee", text: "#b6534f" },
+  { stroke: "#a8b7c5", fill: "#f4f6f8", text: "#708090" },
+  { stroke: "#4a9e72", fill: "#e8f5ee", text: "#377a58" },
+  { stroke: "#7d78b8", fill: "#f0effa", text: "#5f5a94" },
+  { stroke: "#c58a42", fill: "#fff5e8", text: "#95672f" },
+  { stroke: "#3e9aa5", fill: "#e9f7f8", text: "#2d747c" },
+  { stroke: "#b65f86", fill: "#faedf3", text: "#904866" }
+];
+
+function nodeColor(index) {
+  return NODE_COLORS[index % NODE_COLORS.length];
+}
+
+function initGraph() {
+  if (typeof d3 === "undefined") {
+    const wrap = document.querySelector(".graph-wrap");
+    if (wrap) wrap.innerHTML = `<div class="empty-chart">D3 could not be loaded. Check the CDN connection, then reload.</div>`;
+    return;
+  }
+
+  graphSvg = d3.select("#graph-svg");
+  graphSvg.selectAll("*").remove();
+  graphSvg.attr("viewBox", "0 0 960 440").attr("preserveAspectRatio", "xMidYMid meet");
+
+  const defs = graphSvg.append("defs");
+  defs.append("marker")
+    .attr("id", "arrow-blue")
+    .attr("viewBox", "0 0 10 10")
+    .attr("refX", 8)
+    .attr("refY", 5)
+    .attr("markerWidth", 7)
+    .attr("markerHeight", 7)
+    .attr("orient", "auto-start-reverse")
+    .append("path")
+    .attr("d", "M 0 0 L 10 5 L 0 10 z")
+    .attr("fill", "#9dc4f0");
+
+  defs.append("marker")
+    .attr("id", "arrow-coral")
+    .attr("viewBox", "0 0 10 10")
+    .attr("refX", 8)
+    .attr("refY", 5)
+    .attr("markerWidth", 7)
+    .attr("markerHeight", 7)
+    .attr("orient", "auto-start-reverse")
+    .append("path")
+    .attr("d", "M 0 0 L 10 5 L 0 10 z")
+    .attr("fill", "#f4a0a0");
+
+  defs.append("marker")
+    .attr("id", "arrow-gray")
+    .attr("viewBox", "0 0 10 10")
+    .attr("refX", 8)
+    .attr("refY", 5)
+    .attr("markerWidth", 6)
+    .attr("markerHeight", 6)
+    .attr("orient", "auto-start-reverse")
+    .append("path")
+    .attr("d", "M 0 0 L 10 5 L 0 10 z")
+    .attr("fill", "#c8d4df");
+
+  graphLayer = graphSvg.append("g");
+  edgeLayer = graphLayer.append("g").attr("class", "edges");
+  nodeLayer = graphLayer.append("g").attr("class", "nodes");
+  updateGraph(state.steadyState);
+}
+
+function getNodeGeometry(steadyState) {
+  const probabilities = steadyState || Array(ENDPOINTS.length).fill(1 / ENDPOINTS.length);
+  const count = ENDPOINTS.length;
+  let positions;
+
+  if (count <= 3) {
+    const xStart = count === 2 ? 310 : 190;
+    const gap = count === 2 ? 340 : 290;
+    positions = Array.from({ length: count }, (_, index) => ({ x: xStart + index * gap, y: 230 }));
+  } else {
+    const center = { x: 480, y: 226 };
+    const rx = count <= 5 ? 318 : 350;
+    const ry = count <= 5 ? 142 : 158;
+    positions = Array.from({ length: count }, (_, index) => {
+      const angle = -Math.PI / 2 + (index * 2 * Math.PI) / count;
+      return {
+        x: center.x + Math.cos(angle) * rx,
+        y: center.y + Math.sin(angle) * ry
+      };
+    });
+  }
+
+  return ENDPOINTS.map((endpoint, index) => ({
+    id: index,
+    endpoint,
+    probability: probabilities[index],
+    radius: Math.max(27, 28 + probabilities[index] * (count <= 3 ? 54 : 92)),
+    ...positions[index]
+  }));
+}
+
+function pointFromNodeToward(node, point, padding = 10) {
+  const dx = point.x - node.x;
+  const dy = point.y - node.y;
+  const distance = Math.max(Math.hypot(dx, dy), 1);
+  return {
+    x: node.x + (dx / distance) * (node.radius + padding),
+    y: node.y + (dy / distance) * (node.radius + padding)
+  };
+}
+
+function cubicPoint(p0, p1, p2, p3, t) {
+  const a = (1 - t) ** 3;
+  const b = 3 * (1 - t) ** 2 * t;
+  const c = 3 * (1 - t) * t ** 2;
+  const d = t ** 3;
+  return {
+    x: a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+    y: a * p0.y + b * p1.y + c * p2.y + d * p3.y
+  };
+}
+
+function getRepelledEdgeRoute(edge, nodes) {
+  const source = edge.source;
+  const target = edge.target;
+
+  if (nodes.length > 3) return getRadialEdgeRoute(edge, nodes);
+
+  if (source.id === target.id) {
+    const r = source.radius;
+    const top = Math.max(34, source.y - r * 2.05);
+    const p0 = { x: source.x - r * 0.5, y: source.y - r * 0.78 };
+    const p1 = { x: source.x - r * 1.38, y: top };
+    const p2 = { x: source.x + r * 1.38, y: top };
+    const p3 = { x: source.x + r * 0.5, y: source.y - r * 0.78 };
+    return {
+      path: `M ${p0.x},${p0.y} C ${p1.x},${p1.y} ${p2.x},${p2.y} ${p3.x},${p3.y}`,
+      label: { x: source.x, y: top - 10 }
+    };
+  }
+
+  const direction = target.x > source.x ? 1 : -1;
+  const span = Math.abs(target.id - source.id);
+  const routeAbove = target.id > source.id;
+  let laneY = routeAbove ? 112 : 350;
+
+  if (span > 1) {
+    laneY = routeAbove ? 48 : 408;
+  }
+
+  // Push long routes farther away from any node they pass over.
+  for (const node of nodes) {
+    const crossesNode = node.id !== source.id &&
+      node.id !== target.id &&
+      node.x > Math.min(source.x, target.x) &&
+      node.x < Math.max(source.x, target.x);
+    if (!crossesNode) continue;
+    if (routeAbove) laneY = Math.min(laneY, node.y - node.radius - 92);
+    else laneY = Math.max(laneY, node.y + node.radius + 92);
+  }
+
+  const pull = span === 1 ? 102 : 162;
+  const c1 = { x: source.x + direction * pull, y: laneY };
+  const c2 = { x: target.x - direction * pull, y: laneY };
+  const p0 = pointFromNodeToward(source, c1, 9);
+  const p3 = pointFromNodeToward(target, c2, 15);
+  const t = span === 1 ? 0.5 : 0.44;
+  const label = cubicPoint(p0, c1, c2, p3, t);
+
+  return {
+    path: `M ${p0.x},${p0.y} C ${c1.x},${c1.y} ${c2.x},${c2.y} ${p3.x},${p3.y}`,
+    label: { x: label.x, y: label.y + (routeAbove ? -12 : 12) }
+  };
+}
+
+function getRadialEdgeRoute(edge, nodes) {
+  const source = edge.source;
+  const target = edge.target;
+  const center = { x: 480, y: 226 };
+
+  if (source.id === target.id) {
+    const outward = {
+      x: source.x - center.x,
+      y: source.y - center.y
+    };
+    const length = Math.max(Math.hypot(outward.x, outward.y), 1);
+    const ux = outward.x / length;
+    const uy = outward.y / length;
+    const tx = -uy;
+    const ty = ux;
+    const r = source.radius;
+    const p0 = { x: source.x + tx * r * 0.55 + ux * r * 0.35, y: source.y + ty * r * 0.55 + uy * r * 0.35 };
+    const p3 = { x: source.x - tx * r * 0.55 + ux * r * 0.35, y: source.y - ty * r * 0.55 + uy * r * 0.35 };
+    const p1 = { x: source.x + tx * r * 1.55 + ux * r * 2.1, y: source.y + ty * r * 1.55 + uy * r * 2.1 };
+    const p2 = { x: source.x - tx * r * 1.55 + ux * r * 2.1, y: source.y - ty * r * 1.55 + uy * r * 2.1 };
+    return {
+      path: `M ${p0.x},${p0.y} C ${p1.x},${p1.y} ${p2.x},${p2.y} ${p3.x},${p3.y}`,
+      label: { x: source.x + ux * r * 2.25, y: source.y + uy * r * 2.25 }
+    };
+  }
+
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const distance = Math.max(Math.hypot(dx, dy), 1);
+  const chordMid = { x: (source.x + target.x) / 2, y: (source.y + target.y) / 2 };
+  let nx = -dy / distance;
+  let ny = dx / distance;
+  const outwardDot = nx * (chordMid.x - center.x) + ny * (chordMid.y - center.y);
+  const outwardSign = outwardDot >= 0 ? 1 : -1;
+  const directionSign = source.id < target.id ? 1 : -1;
+  const separation = 34 + distance * 0.08 + Math.abs(source.id - target.id) * 5;
+  const offset = outwardSign * directionSign * separation;
+  const c1 = {
+    x: source.x + dx * 0.33 + nx * offset,
+    y: source.y + dy * 0.33 + ny * offset
+  };
+  const c2 = {
+    x: source.x + dx * 0.67 + nx * offset,
+    y: source.y + dy * 0.67 + ny * offset
+  };
+  const p0 = pointFromNodeToward(source, c1, 8);
+  const p3 = pointFromNodeToward(target, c2, 13);
+  const label = cubicPoint(p0, c1, c2, p3, 0.5);
+
+  return {
+    path: `M ${p0.x},${p0.y} C ${c1.x},${c1.y} ${c2.x},${c2.y} ${p3.x},${p3.y}`,
+    label: { x: label.x + nx * offset * 0.08, y: label.y + ny * offset * 0.08 }
+  };
+}
+
+function updateGraph(steadyState) {
+  if (!graphSvg) return;
+
+  const nodes = getNodeGeometry(steadyState);
+  const edges = [];
+
+  for (let from = 0; from < ENDPOINTS.length; from++) {
+    for (let to = 0; to < ENDPOINTS.length; to++) {
+      const weight = state.matrix[to][from];
+      edges.push({
+        id: `${from}-${to}`,
+        from,
+        to,
+        source: nodes[from],
+        target: nodes[to],
+        weight
+      });
+    }
+  }
+
+  const visibleEdges = edges.filter(edge => edge.weight > 0.001);
+  visibleEdges.forEach(edge => {
+    edge.route = getRepelledEdgeRoute(edge, nodes);
+  });
+  const maxWeight = Math.max(...visibleEdges.map(edge => edge.weight), 0.001);
+
+  const edgeGroups = edgeLayer.selectAll(".edge").data(visibleEdges, edge => edge.id);
+  edgeGroups.exit().remove();
+
+  const edgeEnter = edgeGroups.enter().append("g").attr("class", "edge");
+  edgeEnter.append("path").attr("fill", "none").attr("stroke-linecap", "round").attr("stroke-linejoin", "round");
+  edgeEnter.append("text").attr("class", "edge-label").attr("text-anchor", "middle").attr("dominant-baseline", "middle");
+
+  const edgeMerged = edgeEnter.merge(edgeGroups);
+  edgeMerged.select("path")
+    .transition().duration(250)
+    .attr("d", edge => edge.route.path)
+    .attr("stroke", edge => {
+      if (edge.weight === maxWeight) return "#f4a0a0";
+      if (edge.weight >= 0.3) return "#9dc4f0";
+      return "#c8d4df";
+    })
+    .attr("stroke-width", edge => 1.15 + edge.weight * 2.4)
+    .attr("stroke-opacity", edge => 0.36 + edge.weight * 0.56)
+    .attr("stroke-dasharray", edge => edge.weight < 0.04 ? "4 5" : null)
+    .attr("marker-end", edge => {
+      if (edge.weight === maxWeight) return "url(#arrow-coral)";
+      if (edge.weight >= 0.3) return "url(#arrow-blue)";
+      return "url(#arrow-gray)";
+    });
+
+  edgeMerged.select("text")
+    .text(edge => edge.weight.toFixed(2))
+    .transition().duration(250)
+    .attr("x", edge => edge.route.label.x)
+    .attr("y", edge => edge.route.label.y)
+    .attr("fill", edge => edge.weight >= 0.3 ? "#7ea9d8" : "#b4c2d0")
+    .attr("font-size", edge => edge.weight >= 0.3 ? 14 : 12)
+    .attr("font-weight", edge => edge.weight >= 0.3 ? 600 : 500);
+
+  const nodeGroups = nodeLayer.selectAll(".node").data(nodes, node => node.id);
+  nodeGroups.exit().remove();
+
+  const nodeEnter = nodeGroups.enter().append("g").attr("class", "node");
+  nodeEnter.append("circle");
+  nodeEnter.append("text").attr("class", "node-label").attr("text-anchor", "middle");
+  nodeEnter.append("text").attr("class", "node-prob").attr("text-anchor", "middle");
+  nodeEnter.append("rect").attr("class", "cache-pill");
+  nodeEnter.append("text").attr("class", "cache-badge").attr("text-anchor", "middle");
+
+  const nodeMerged = nodeEnter.merge(nodeGroups);
+  nodeMerged.transition().duration(250).attr("transform", node => `translate(${node.x},${node.y})`);
+  nodeMerged.select("circle")
+    .transition().duration(250)
+    .attr("r", node => node.radius)
+    .attr("fill", node => nodeColor(node.id).fill)
+    .attr("stroke", node => nodeColor(node.id).stroke)
+    .attr("stroke-width", node => state.cachedIndices.includes(node.id) ? 2.6 : 1.6);
+
+  nodeMerged.select(".node-label")
+    .text(node => node.endpoint)
+    .transition().duration(250)
+    .attr("y", -4)
+    .attr("fill", node => nodeColor(node.id).text)
+    .attr("font-size", node => node.endpoint.length > 12 ? 11 : (node.endpoint.length > 8 ? 12 : 14));
+
+  nodeMerged.select(".node-prob")
+    .text(node => steadyState ? `${Math.round(node.probability * 100)}%` : "--")
+    .transition().duration(250)
+    .attr("y", 17)
+    .attr("fill", node => nodeColor(node.id).stroke)
+    .attr("font-size", node => steadyState ? Math.min(22, 12 + node.probability * 16) : 13)
+    .attr("font-weight", 700);
+
+  nodeMerged.select(".cache-pill")
+    .transition().duration(250)
+    .attr("x", -34)
+    .attr("y", node => node.radius + 9)
+    .attr("width", 68)
+    .attr("height", 18)
+    .attr("rx", 9)
+    .attr("fill", node => nodeColor(node.id).fill)
+    .attr("stroke", node => nodeColor(node.id).stroke)
+    .attr("stroke-opacity", 0.45)
+    .attr("opacity", node => state.cachedIndices.includes(node.id) ? 1 : 0);
+
+  nodeMerged.select(".cache-badge")
+    .text("CACHE")
+    .transition().duration(250)
+    .attr("y", node => node.radius + 22)
+    .attr("fill", node => nodeColor(node.id).stroke)
+    .attr("font-size", 8)
+    .attr("opacity", node => state.cachedIndices.includes(node.id) ? 1 : 0);
+}
+
+function highlightNode(idx) {
+  if (!nodeLayer) return;
+  nodeLayer.selectAll(".node circle")
+    .attr("stroke-width", node => node.id === idx ? 4 : (state.cachedIndices.includes(node.id) ? 2.6 : 1.6))
+    .attr("filter", node => node.id === idx ? "drop-shadow(0 0 6px rgba(74,128,196,0.45))" : null);
+}
+
+// -- MATRIX UI -----------------------------------------------------------
+function readMatrixFromInputs() {
+  const count = ENDPOINTS.length;
+  const P = Array.from({ length: count }, () => Array(count).fill(0));
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < count; j++) {
+      const input = document.getElementById(`mc-${i}-${j}`);
+      P[i][j] = input ? parseFloat(input.value) || 0 : (state.matrix[i]?.[j] ?? 0);
+    }
+  }
+  return P;
+}
+
+function resetDerivedStateForMatrix(P, matrixIsRunnable) {
+  setState({
+    matrix: P,
+    steadyState: null,
+    cachedIndices: [],
+    unlockedPhase: matrixIsRunnable ? 2 : 1,
+    normalLatencies: [],
+    prefetchLatencies: [],
+    simStep: 0,
+    simCurrentNode: 0
+  });
+  resetStatsForMatrix(P);
+}
+
+function updateSumDisplay() {
+  const P = readMatrixFromInputs();
+  const sums = validateMatrix(P);
+  let allValid = true;
+  const count = ENDPOINTS.length;
+
+  for (let j = 0; j < count; j++) {
+    const valid = Math.abs(sums[j] - 1) < 0.01;
+    const sumEl = document.getElementById(`sum-${j}`);
+    if (sumEl) {
+      sumEl.textContent = sums[j].toFixed(2);
+      sumEl.className = `sum-val${valid ? "" : " bad"}`;
+    }
+
+    for (let i = 0; i < count; i++) {
+      const cell = document.getElementById(`mc-${i}-${j}`);
+      if (cell) cell.classList.toggle("invalid", !valid);
+    }
+    if (!valid) allValid = false;
+  }
+
+  const errEl = document.getElementById("matrix-error");
+  const runBtn = document.getElementById("run-iterate-btn");
+  if (errEl) errEl.textContent = allValid ? "" : "All columns must sum to 1.00 before running.";
+  if (runBtn) runBtn.disabled = !allValid;
+
+  resetDerivedStateForMatrix(P, allValid);
+  updateTabs();
+  updateGraph(null);
+}
+
+function applyPreset(name) {
+  const count = ENDPOINTS.length;
+  const P = {
+    default: createDefaultMatrix,
+    uniform: createUniformMatrix,
+    sticky: createStickyMatrix,
+    random: createRandomMatrix
+  }[name](count);
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < count; j++) {
+      const cell = document.getElementById(`mc-${i}-${j}`);
+      if (cell) cell.value = P[i][j].toFixed(2);
+    }
+  }
+  updateSumDisplay();
+}
+
+function changeEndpointCount(value) {
+  const count = Math.max(2, Math.min(8, parseInt(value, 10) || 3));
+  ENDPOINTS = createEndpoints(count);
+  setState({
+    endpointCount: count,
+    cacheSlots: Math.min(state.cacheSlots, count),
+    phase: 1,
+    matrix: createDefaultMatrix(count),
+    steadyState: null,
+    cachedIndices: [],
+    unlockedPhase: 2,
+    simRunning: false,
+    simStep: 0,
+    simCurrentNode: 0,
+    normalLatencies: [],
+    prefetchLatencies: []
+  });
+  if (state.latencyChart) {
+    state.latencyChart.destroy();
+    setState({ latencyChart: null });
+  }
+  updateTabs();
+  renderPhase1();
+}
+
+function changeCacheSlots(value) {
+  const slots = Math.max(1, Math.min(ENDPOINTS.length, parseInt(value, 10) || 1));
+  setState({ cacheSlots: slots });
+  const P = readMatrixFromInputs();
+  const sums = validateMatrix(P);
+  const matrixIsRunnable = sums.every(sum => Math.abs(sum - 1) < 0.01);
+  resetDerivedStateForMatrix(P, matrixIsRunnable);
+  updateTabs();
+  updateGraph(null);
+  renderPhase1();
+}
+
+function renderPhase1() {
+  stopSimulation();
+  setGraphMode(false);
+  document.getElementById("graph-label").textContent = "Markov Chain - edit matrix to update";
+  const gridColumns = `minmax(78px, auto) repeat(${ENDPOINTS.length}, minmax(66px, 1fr))`;
+  document.getElementById("left-panel").innerHTML = `
+    <div class="left-section">
+      <div class="paper-mode-note">Paper mode is loaded: 3 endpoints, the example transition matrix, and steady-state top K caching.</div>
+    </div>
+    <div class="left-section">
+      <div class="section-label">Model Size</div>
+      <div class="endpoint-control">
+        <div class="endpoint-copy">Choose how many API endpoints the Markov chain should model. Supports 2-8 endpoints.</div>
+        <input class="endpoint-count" type="number" min="2" max="8" value="${ENDPOINTS.length}" onchange="changeEndpointCount(this.value)" aria-label="Endpoint count" />
+      </div>
+      <div class="endpoint-control" style="margin-top:14px">
+        <div class="endpoint-copy">Set cache budget K. The paper method caches the top K steady-state endpoints after convergence.</div>
+        <input class="endpoint-count" type="number" min="1" max="${ENDPOINTS.length}" value="${getCacheSlotCount()}" onchange="changeCacheSlots(this.value)" aria-label="Cache slot count" />
+      </div>
+    </div>
+    <div class="left-section">
+      <div class="section-label">Matrix Generator</div>
+      <div class="presets">
+        <button class="preset-btn" type="button" onclick="applyPreset('default')">Use Example Matrix</button>
+        <button class="preset-btn" type="button" onclick="applyPreset('uniform')">Equal Probabilities</button>
+        <button class="preset-btn" type="button" onclick="applyPreset('sticky')">Sticky Navigation</button>
+        <button class="preset-btn" type="button" onclick="applyPreset('random')">Random Valid Matrix</button>
+      </div>
+    </div>
+    <div class="left-section">
+      <div class="section-label">Transition Matrix P</div>
+      <div class="matrix-scroll">
+        <div class="matrix-grid" style="grid-template-columns:${gridColumns}">
+          <div class="mh"></div>
+          ${ENDPOINTS.map(endpoint => `<div class="mh">${endpoint}</div>`).join("")}
+          ${ENDPOINTS.map((rowEndpoint, i) => `
+            <div class="mr">${rowEndpoint}</div>
+            ${ENDPOINTS.map((_, j) => `
+              <input class="mc" id="mc-${i}-${j}" inputmode="decimal" value="${state.matrix[i][j].toFixed(2)}" oninput="updateSumDisplay()" aria-label="Probability from ${ENDPOINTS[j]} to ${rowEndpoint}" />
+            `).join("")}
+          `).join("")}
+        </div>
+        <div class="sums-row" style="grid-template-columns:${gridColumns}">
+          <div></div>
+          ${ENDPOINTS.map((_, j) => `<div class="sum-val" id="sum-${j}">1.00</div>`).join("")}
+        </div>
+      </div>
+      <div class="matrix-error" id="matrix-error"></div>
+    </div>
+    <div style="padding:16px 0">
+      <button class="run-btn" id="run-iterate-btn" type="button" onclick="goToPhase(2)">Step 2: Run Power Iteration</button>
+    </div>
+    <div style="flex:1"></div>
+    <div class="col-note">
+      <strong>P[i][j]</strong> is the probability of navigating to endpoint i when currently at j.<br />
+      Each column must sum to 1.00. The default cache policy uses the top ${getCacheSlotCount()} steady-state endpoints.
+    </div>`;
+  updateSumDisplay();
+}
+
+// -- PHASE TRANSITIONS ---------------------------------------------------
+function updateTabs() {
+  for (let i = 1; i <= 3; i++) {
+    const tab = document.getElementById(`phase-tab-${i}`);
+    tab.classList.toggle("active", state.phase === i);
+    tab.classList.toggle("done", state.unlockedPhase > i);
+    tab.classList.toggle("locked", state.unlockedPhase < i);
+    tab.disabled = state.unlockedPhase < i;
+  }
+}
+
+function goToPhase(phase) {
+  if (phase > state.unlockedPhase) return;
+  stopSimulation();
+  setState({ phase });
+  updateTabs();
+
+  if (phase === 1) renderPhase1();
+  if (phase === 2) renderPhase2Panel();
+  if (phase === 3) renderPhase3Panel();
+}
+
+function renderPhase2Panel() {
+  setGraphMode(false);
+  document.getElementById("graph-label").textContent = "Power Iteration - steady-state eigenvector";
+  document.getElementById("left-panel").innerHTML = `
+    <div class="left-section">
+      <div class="iter-header">
+        <div>
+          <div class="section-label" style="margin-bottom:8px">Convergence Log</div>
+          <div style="color:var(--muted);font-size:11px;line-height:1.55">v(k+1) = P * v(k), normalized by L1 norm.</div>
+        </div>
+        <div class="iter-pill" id="iter-status">k = 0</div>
+      </div>
+    </div>
+    <div class="left-section">
+      <div class="iter-log" id="iter-log"></div>
+    </div>
+    <div class="left-section" id="result-table-wrap" style="display:none">
+      <div class="section-label">Steady-State Distribution</div>
+      <table class="result-table">
+        <thead><tr><th>Endpoint</th><th>Probability</th><th>Status</th></tr></thead>
+        <tbody id="result-tbody"></tbody>
+      </table>
+    </div>
+    <div style="padding:16px 0" id="phase2-action"></div>
+    <div style="flex:1"></div>
+    <div class="col-note">
+      <strong>Power iteration</strong> reveals the long-run visitation probability for each endpoint. The highest probabilities become the steady-state prefetch cache.
+    </div>`;
+
+  runPowerIteration();
+}
+
+// -- PHASE 2: CONVERGE ---------------------------------------------------
+async function runPowerIteration() {
+  const runId = state.iterationRunId + 1;
+  setState({ iterationRunId: runId });
+
+  const result = powerIterate(state.matrix);
+  const logEl = document.getElementById("iter-log");
+  if (!logEl) return;
+  logEl.innerHTML = "";
+
+  for (const step of result.steps) {
+    await new Promise(resolve => setTimeout(resolve, 70));
+    if (runId !== state.iterationRunId || state.phase !== 2) return;
+
+    const currentLog = document.getElementById("iter-log");
+    const status = document.getElementById("iter-status");
+    if (!currentLog) return;
+
+    const vector = step.v.map(value => value.toFixed(5)).join(", ");
+    const delta = step.delta !== null ? `  d=${formatDelta(step.delta)}` : "";
+    const line = document.createElement("div");
+    line.className = "log-line current";
+    line.textContent = `k=${String(step.k).padStart(3, "0")}  [${vector}]${delta}`;
+
+    const previous = currentLog.querySelector(".current");
+    if (previous) previous.classList.remove("current");
+    currentLog.appendChild(line);
+    currentLog.scrollTop = currentLog.scrollHeight;
+    if (status) status.textContent = `k = ${step.k}`;
+  }
+
+  await new Promise(resolve => setTimeout(resolve, 120));
+  if (runId !== state.iterationRunId || state.phase !== 2) return;
+
+  const currentLog = document.getElementById("iter-log");
+  if (!currentLog) return;
+
+  const convergedLine = document.createElement("div");
+  convergedLine.className = "log-line converged";
+  convergedLine.textContent = result.converged ? `CONVERGED  k=${result.iterations}` : `MAX ITERATIONS  k=${result.iterations}`;
+  currentLog.appendChild(convergedLine);
+  currentLog.scrollTop = currentLog.scrollHeight;
+
+  const cachedIndices = getTopCacheIndices(result.steadyState, getCacheSlotCount());
+  setState({
+    steadyState: result.steadyState,
+    cachedIndices,
+    unlockedPhase: 3
+  });
+
+  updateGraph(result.steadyState);
+  updateTabs();
+  document.getElementById("stat-k").textContent = `k = ${result.iterations}`;
+  document.getElementById("stat-k").className = result.converged ? "stat-value green" : "stat-value coral";
+  document.getElementById("stat-delta").textContent = result.converged ? `d < ${formatDelta(CONVERGENCE_TOLERANCE)}` : "max iteration reached";
+  document.getElementById("stat-cache").textContent = `${getCacheSlotCount()} / ${ENDPOINTS.length}`;
+  document.getElementById("stat-cache-sub").textContent = cachedIndices.map(i => ENDPOINTS[i]).join(" | ");
+  document.getElementById("stat-latency").textContent = "-";
+  document.getElementById("stat-saved").textContent = "-";
+  document.getElementById("stat-saved-sub").textContent = "complete simulation";
+
+  const tbody = document.getElementById("result-tbody");
+  const wrap = document.getElementById("result-table-wrap");
+  const action = document.getElementById("phase2-action");
+  if (tbody && wrap && action) {
+    tbody.innerHTML = result.steadyState.map((probability, i) => `
+      <tr class="${cachedIndices.includes(i) ? "cached" : ""}">
+        <td>${ENDPOINTS[i]}</td>
+        <td class="mono">${probability.toFixed(3)}</td>
+        <td>${cachedIndices.includes(i) ? "cached" : "-"}</td>
+      </tr>
+    `).join("");
+    wrap.style.display = "block";
+    action.innerHTML = `<button class="run-btn" type="button" onclick="goToPhase(3)">Step 3: Simulate Requests</button>`;
+  }
+}
+
+// -- PHASE 3: SIMULATE ---------------------------------------------------
+function setGraphMode(simMode) {
+  const graphArea = document.getElementById("graph-area");
+  graphArea.classList.toggle("sim-mode", simMode);
+}
+
+function renderPhase3Panel() {
+  if (!state.steadyState) return;
+  setGraphMode(true);
+  document.getElementById("graph-label").textContent = "Markov Chain + Instant Request Latency";
+  document.getElementById("left-panel").innerHTML = `
+    <div class="sim-controls">
+      <div class="section-label" style="margin-bottom:0">Navigation Simulation - ${state.simTotalSteps} steps</div>
+      <div class="paper-mode-note">Default paper simulation: synthetic latency, fixed steady-state top K cache, ${state.simTotalSteps} request steps.</div>
+      <button class="advanced-toggle" type="button" onclick="toggleAdvancedOptions()">${advancedOptionsButtonText()}</button>
+      ${state.advancedOptionsOpen ? `
+        <div class="advanced-panel">
+          <div class="mode-options" aria-label="Request mode">
+            <label class="mode-option">
+              <input type="radio" name="request-mode" value="synthetic" ${state.requestMode === "synthetic" ? "checked" : ""} onchange="setRequestMode('synthetic')" />
+              <span><strong>Synthetic latency</strong>No network calls. Uses hit/miss timing model.</span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="request-mode" value="live" ${state.requestMode === "live" ? "checked" : ""} onchange="setRequestMode('live')" />
+              <span><strong>Live fetch probe</strong>Real GET requests to this Node test backend.</span>
+            </label>
+          </div>
+          <div class="mode-options" aria-label="Cache policy">
+            <label class="mode-option">
+              <input type="radio" name="cache-policy" value="steady" ${state.cachePolicy === "steady" ? "checked" : ""} onchange="setCachePolicy('steady')" />
+              <span><strong>Steady-state top K</strong>Fixed cache from eigenvector x. Paper method.</span>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="cache-policy" value="dynamic" ${state.cachePolicy === "dynamic" ? "checked" : ""} onchange="setCachePolicy('dynamic')" />
+              <span><strong>Dynamic next-step</strong>Updates cache from current page probabilities.</span>
+            </label>
+          </div>
+          <div class="live-url ${state.requestMode === "live" ? "active" : ""}" id="live-url-wrap">
+            <div class="control-note">URL template. Available tokens: {endpoint}, {endpointPath}, {strategy}, {step}, {run}, {nonce}.</div>
+            <input id="live-url-template" value="${escapeAttribute(getLiveUrlTemplate())}" oninput="setLiveUrlTemplate(this.value)" aria-label="Live fetch URL template" />
+            <div class="custom-backend-guard" id="custom-backend-guard">
+              <div><strong id="custom-backend-title">Custom backend endpoint</strong></div>
+              <div id="custom-backend-message">Custom mode sends repeated GET requests. Only use endpoints you own or have permission to test.</div>
+              <div>Safety checks: only HTTP(S) URLs are allowed, cookies are not sent, and custom live runs are capped at 50 steps.</div>
+              <label>
+                <input type="checkbox" id="custom-backend-consent" ${state.customBackendAccepted ? "checked" : ""} onchange="setCustomBackendAccepted(this.checked)" />
+                <span>I own this endpoint or have permission to test it, and I understand this app will send repeated GET requests.</span>
+              </label>
+            </div>
+            <div class="control-note" id="cache-policy-note">Server cache is automatic. ${cachePolicyDescription()}</div>
+          </div>
+          <div class="speed-row">
+            <span class="speed-label">Speed</span>
+            <input type="range" class="speed-slider" id="speed-slider" min="100" max="800" value="${state.simSpeedMs}" step="50" oninput="updateSimulationSpeed(+this.value)" aria-label="Simulation speed" />
+          </div>
+          <div class="speed-row">
+            <span class="speed-label">Steps</span>
+            <input class="endpoint-count" style="height:38px;font-size:15px" type="number" min="5" max="200" value="${state.simTotalSteps}" onchange="updateSimulationStepCount(this.value)" aria-label="Simulation step count" />
+          </div>
+        </div>
+      ` : ""}
+      <button class="sim-btn" id="sim-start-btn" type="button" onclick="startSimulation()">${simulationButtonLabel("run")}</button>
+    </div>
+    <div class="sim-summary" aria-label="Live latency summary">
+      <div class="sim-metric">
+        <div class="sim-metric-label">Normal total</div>
+        <div class="sim-metric-value normal" id="total-normal">-</div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">Prefetch total</div>
+        <div class="sim-metric-value prefetch" id="total-prefetch">-</div>
+      </div>
+      <div class="sim-metric">
+        <div class="sim-metric-label">Saved</div>
+        <div class="sim-metric-value saved" id="sim-saved-live">-</div>
+      </div>
+    </div>
+    <div class="sim-status" id="sim-status">${requestModeStatusText()}</div>
+    <div class="sim-result" id="sim-result"></div>
+    <div class="left-section" style="flex:1;display:flex;flex-direction:column;gap:0;padding:12px 0 0;min-height:330px">
+      <div class="section-label" style="padding:0 24px;margin-bottom:10px">Request Logs</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border-soft)">
+        <div style="padding:7px 12px;font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--coral);border-right:1px solid var(--border-soft)">Normal API</div>
+        <div style="padding:7px 12px;font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--green)">Prefetch API</div>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;flex:1;min-height:0">
+        <div class="sim-log" id="log-normal" style="border-right:1px solid var(--border-soft)"></div>
+        <div class="sim-log" id="log-prefetch"></div>
+      </div>
+    </div>`;
+  initChart();
+  refreshCustomBackendGuard();
+  updateGraph(state.steadyState);
+}
+
+function updateSimulationSpeed(value) {
+  setState({ simSpeedMs: value });
+  if (state.simRunning) {
+    clearTimeout(state.simIntervalId);
+    state.simIntervalId = setTimeout(simStep, state.simSpeedMs);
+  }
+}
+
+function updateSimulationStepCount(value) {
+  const totalSteps = Math.max(5, Math.min(200, parseInt(value, 10) || 30));
+  setState({ simTotalSteps: totalSteps });
+  const button = document.getElementById("sim-start-btn");
+  if (button && !state.simRunning) button.textContent = simulationButtonLabel("run");
+}
+
+function simulationButtonLabel(mode = "run") {
+  const steps = state.simTotalSteps;
+  if (mode === "stop") return "Stop Simulation";
+  if (mode === "restart") return `Restart ${steps}-Step Simulation`;
+  return `Run ${steps}-Step Simulation`;
+}
+
+function requestModeStatusText() {
+  const requestText = !state.advancedOptionsOpen
+    ? "Paper mode uses synthetic latency so visitors can immediately compare normal vs prefetch behavior."
+    : state.requestMode === "live"
+    ? "Live mode sends real GET requests to the benchmark server."
+    : "Synthetic mode uses a local latency model; no network calls are sent.";
+  const safety = state.requestMode === "live" ? ` ${getLiveUrlSafety().message}` : "";
+  return `${requestText} ${cachePolicyDescription()}${safety}`;
+}
+
+function refreshPolicyText() {
+  const status = document.getElementById("sim-status");
+  const note = document.getElementById("cache-policy-note");
+  if (status) status.textContent = requestModeStatusText();
+  if (note) note.textContent = `Server cache is automatic. ${cachePolicyDescription()}`;
+  refreshCustomBackendGuard();
+}
+
+function refreshCustomBackendGuard() {
+  const guard = document.getElementById("custom-backend-guard");
+  const title = document.getElementById("custom-backend-title");
+  const message = document.getElementById("custom-backend-message");
+  const checkbox = document.getElementById("custom-backend-consent");
+  if (!guard) return;
+
+  const safety = getLiveUrlSafety();
+  guard.classList.toggle("active", state.requestMode === "live" && safety.requiresConsent);
+  if (title) title.textContent = safety.label;
+  if (message) message.textContent = safety.message;
+  if (checkbox) checkbox.checked = state.customBackendAccepted;
+}
+
+function setCustomBackendAccepted(accepted) {
+  setState({ customBackendAccepted: accepted, liveResponseCache: {} });
+  refreshPolicyText();
+}
+
+function advancedOptionsButtonText() {
+  return `${state.advancedOptionsOpen ? "Hide" : "Show"} Advanced Options`;
+}
+
+function toggleAdvancedOptions() {
+  const opening = !state.advancedOptionsOpen;
+  setState({
+    advancedOptionsOpen: opening,
+    ...(opening ? {} : {
+      requestMode: "synthetic",
+      cachePolicy: "steady",
+      customBackendAccepted: false,
+      liveResponseCache: {}
+    })
+  });
+  if (!opening && state.steadyState) {
+    setActiveCacheIndices(getSteadyStateCacheIndices());
+  }
+  if (state.phase === 1) renderPhase1();
+  if (state.phase === 3) renderPhase3Panel();
+}
+
+function setRequestMode(mode) {
+  setState({ requestMode: mode, liveResponseCache: {} });
+  const wrap = document.getElementById("live-url-wrap");
+  if (wrap) wrap.classList.toggle("active", mode === "live");
+  refreshPolicyText();
+}
+
+function setCachePolicy(policy) {
+  if (!["steady", "dynamic"].includes(policy)) return;
+  setState({ cachePolicy: policy, liveResponseCache: {} });
+  if (!state.simRunning && state.steadyState) {
+    setActiveCacheIndices(getCacheIndicesForPolicy(state.simCurrentNode || 0));
+  }
+  refreshPolicyText();
+}
+
+function setLiveUrlTemplate(value) {
+  setState({ liveUrlTemplate: value.trim(), customBackendAccepted: false, liveResponseCache: {} });
+  refreshPolicyText();
+}
+
+function initChart() {
+  const canvas = document.getElementById("latency-chart");
+  if (!canvas) return;
+  if (typeof Chart === "undefined") {
+    const wrap = document.getElementById("chart-wrap");
+    if (wrap) wrap.innerHTML = `<div class="empty-chart">Chart.js could not be loaded. Check the CDN connection, then reload.</div>`;
+    return;
+  }
+  if (state.latencyChart) state.latencyChart.destroy();
+
+  const chart = new Chart(canvas.getContext("2d"), {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: "Normal API instant ms",
+          data: [],
+          borderColor: "#d4706a",
+          backgroundColor: "rgba(212,112,106,0.08)",
+          borderWidth: 2,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          tension: 0.3,
+          fill: false
+        },
+        {
+          label: "Prefetch API instant ms",
+          data: [],
+          borderColor: "#4a9e72",
+          backgroundColor: "rgba(74,158,114,0.08)",
+          borderWidth: 2,
+          pointRadius: 2,
+          pointHoverRadius: 4,
+          tension: 0.3,
+          fill: false
+        }
+      ]
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: {
+          labels: {
+            boxWidth: 18,
+            color: "#7a8ea0",
+            font: { family: "Plus Jakarta Sans", size: 11, weight: "600" }
+          }
+        }
+      },
+      scales: {
+        x: {
+          title: { display: true, text: "Step", color: "#7a8ea0", font: { size: 10, weight: "600" } },
+          ticks: { color: "#7a8ea0", font: { family: "IBM Plex Mono", size: 9 } },
+          grid: { color: "#edf2f8" }
+        },
+        y: {
+          title: { display: true, text: "Instant ms per request", color: "#7a8ea0", font: { size: 10, weight: "600" } },
+          ticks: { color: "#7a8ea0", font: { family: "IBM Plex Mono", size: 9 } },
+          grid: { color: "#edf2f8" }
+        }
+      }
+    }
+  });
+
+  setState({ latencyChart: chart });
+}
+
+async function startSimulation() {
+  if (state.simRunning) return;
+  if (state.requestMode === "live") {
+    const safety = getLiveUrlSafety();
+    const status = document.getElementById("sim-status");
+    if (!safety.valid) {
+      if (status) status.textContent = `Live request blocked: ${safety.message}`;
+      refreshCustomBackendGuard();
+      return;
+    }
+    if (safety.requiresConsent && !state.customBackendAccepted) {
+      if (status) status.textContent = "Live request blocked: confirm that you own or have permission to test this custom endpoint.";
+      refreshCustomBackendGuard();
+      return;
+    }
+    if (safety.requiresConsent && state.simTotalSteps > 50) {
+      setState({ simTotalSteps: 50 });
+      const stepInput = document.querySelector('input[aria-label="Simulation step count"]');
+      const button = document.getElementById("sim-start-btn");
+      if (stepInput) stepInput.value = "50";
+      if (button) button.textContent = simulationButtonLabel("run");
+      if (status) status.textContent = "Custom backend safety cap applied: live runs are limited to 50 steps.";
+      return;
+    }
+  }
+  const initialCache = getCacheIndicesForPolicy(0);
+  setState({
+    simRunning: true,
+    simRunId: state.simRunId + 1,
+    simStep: 0,
+    simCurrentNode: 0,
+    cachedIndices: initialCache,
+    liveResponseCache: {},
+    normalLatencies: [],
+    prefetchLatencies: []
+  });
+  setActiveCacheIndices(initialCache);
+
+  if (state.latencyChart) {
+    state.latencyChart.data.labels = [];
+    state.latencyChart.data.datasets[0].data = [];
+    state.latencyChart.data.datasets[1].data = [];
+    state.latencyChart.update();
+  }
+
+  const normalLog = document.getElementById("log-normal");
+  const prefetchLog = document.getElementById("log-prefetch");
+  const result = document.getElementById("sim-result");
+  if (normalLog) normalLog.innerHTML = "";
+  if (prefetchLog) prefetchLog.innerHTML = "";
+  if (result) result.style.display = "none";
+  document.getElementById("total-normal").textContent = "-";
+  document.getElementById("total-prefetch").textContent = "-";
+  document.getElementById("sim-saved-live").textContent = "-";
+  document.getElementById("sim-status").textContent = state.requestMode === "live"
+    ? `Warming the ${cachePolicyName()} prefetch cache with real fetch probes...`
+    : `Running ${state.simTotalSteps}-step synthetic navigation trace with ${cachePolicyName()} caching.`;
+  document.getElementById("stat-latency").textContent = "-";
+  document.getElementById("stat-saved").textContent = "-";
+  document.getElementById("stat-saved-sub").textContent = "simulation running";
+
+  const button = document.getElementById("sim-start-btn");
+  button.textContent = simulationButtonLabel("stop");
+  button.className = "sim-btn stop";
+  button.onclick = stopSimulation;
+
+  if (state.requestMode === "live") {
+    await warmLivePrefetchCache(0);
+    if (!state.simRunning) return;
+  }
+  simStep();
+}
+
+function stopSimulation() {
+  if (state.simIntervalId) clearTimeout(state.simIntervalId);
+  setState({ simRunning: false, simIntervalId: null });
+
+  const button = document.getElementById("sim-start-btn");
+  if (button) {
+    button.textContent = state.simStep >= state.simTotalSteps ? simulationButtonLabel("restart") : simulationButtonLabel("run");
+    button.className = "sim-btn";
+    button.onclick = startSimulation;
+  }
+}
+
+async function warmLivePrefetchCache(step) {
+  if (state.requestMode !== "live" || !state.cachedIndices.length) return;
+  const warmed = await Promise.all(state.cachedIndices.map(async idx => {
+    const result = await measureLiveRequest(idx, "prefetch-warm", step);
+    return [idx, result];
+  }));
+  if (state.requestMode !== "live") return;
+  const cache = { ...state.liveResponseCache };
+  for (const [idx, result] of warmed) cache[idx] = result;
+  setState({ liveResponseCache: cache });
+}
+
+async function getRequestTimings(nodeIdx, step, isHit) {
+  if (state.requestMode !== "live") {
+    return {
+      normal: getSyntheticLatency(nodeIdx, []),
+      prefetch: getSyntheticLatency(nodeIdx, state.cachedIndices)
+    };
+  }
+
+  const normalPromise = measureLiveRequest(nodeIdx, "normal", step);
+  const prefetchPromise = measureLiveRequest(nodeIdx, isHit ? "prefetch-hit" : "prefetch-miss", step);
+
+  const [normal, prefetch] = await Promise.all([normalPromise, prefetchPromise]);
+  return { normal, prefetch };
+}
+
+async function simStep() {
+  if (!state.simRunning) return;
+  const totalSteps = state.simTotalSteps;
+  if (state.simStep >= totalSteps) {
+    stopSimulation();
+    showSimResult();
+    return;
+  }
+
+  const step = state.simStep + 1;
+  const nodeIdx = state.simCurrentNode;
+  const nextNode = sampleNext(state.matrix, nodeIdx);
+  const isHit = state.cachedIndices.includes(nodeIdx);
+  const timings = await getRequestTimings(nodeIdx, step, isHit);
+  if (!state.simRunning) return;
+  const normalLatency = timings.normal.latency;
+  const prefetchLatency = timings.prefetch.latency;
+  const previousNormal = state.normalLatencies[state.normalLatencies.length - 1] || 0;
+  const previousPrefetch = state.prefetchLatencies[state.prefetchLatencies.length - 1] || 0;
+  const totalNormal = previousNormal + normalLatency;
+  const totalPrefetch = previousPrefetch + prefetchLatency;
+
+  state.normalLatencies.push(totalNormal);
+  state.prefetchLatencies.push(totalPrefetch);
+
+  const stepStr = String(step).padStart(2, "0");
+  const endpoint = ENDPOINTS[nodeIdx].padEnd(10, " ");
+  const normalMeta = state.requestMode === "live" ? ` ${timings.normal.status}` : "";
+  const prefetchMeta = state.requestMode === "live" ? ` ${timings.prefetch.status}` : "";
+  appendSimLog("log-normal", timings.normal.error ? "miss" : "miss", `#${stepStr}  ${endpoint}  GET${normalMeta}  +${normalLatency}ms`);
+  appendSimLog("log-prefetch", isHit && !timings.prefetch.error ? "hit" : "miss", `#${stepStr}  ${endpoint}  ${isHit ? "HIT" : "MISS"}${prefetchMeta}  +${prefetchLatency}ms`);
+
+  document.getElementById("total-normal").textContent = `${totalNormal}ms`;
+  document.getElementById("total-prefetch").textContent = `${totalPrefetch}ms`;
+  const liveSaved = Math.max(0, totalNormal - totalPrefetch);
+  const livePct = totalNormal ? Math.round((liveSaved / totalNormal) * 100) : 0;
+  document.getElementById("sim-saved-live").textContent = `${liveSaved}ms`;
+  document.getElementById("sim-status").textContent = state.requestMode === "live"
+    ? `Step ${step} of ${totalSteps}: live fetch probe with ${cachePolicyName()} cache, ${livePct}% less visible latency so far.`
+    : `Step ${step} of ${totalSteps}: synthetic model with ${cachePolicyName()} cache, ${livePct}% less latency so far.`;
+
+  if (state.latencyChart) {
+    state.latencyChart.data.labels.push(step);
+    state.latencyChart.data.datasets[0].data.push(normalLatency);
+    state.latencyChart.data.datasets[1].data.push(prefetchLatency);
+    state.latencyChart.update("none");
+  }
+
+  document.getElementById("stat-latency").textContent = `${Math.round(totalPrefetch / step)}ms`;
+  highlightNode(nodeIdx);
+  setState({ simStep: step, simCurrentNode: nextNode });
+
+  if (state.cachePolicy === "dynamic") {
+    const nextCache = getPredictedCacheIndices(nodeIdx);
+    setActiveCacheIndices(nextCache);
+    if (state.requestMode === "live") await warmLivePrefetchCache(step);
+  }
+  if (step >= totalSteps) {
+    stopSimulation();
+    showSimResult();
+    return;
+  }
+  state.simIntervalId = setTimeout(simStep, state.simSpeedMs);
+}
+
+function appendSimLog(id, className, text) {
+  const log = document.getElementById(id);
+  if (!log) return;
+  const line = document.createElement("div");
+  line.className = className;
+  line.textContent = text;
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function showSimResult() {
+  const totalNormal = state.normalLatencies[state.normalLatencies.length - 1] || 0;
+  const totalPrefetch = state.prefetchLatencies[state.prefetchLatencies.length - 1] || 0;
+  const saved = Math.max(0, totalNormal - totalPrefetch);
+  const pct = totalNormal ? Math.round((saved / totalNormal) * 100) : 0;
+
+  const result = document.getElementById("sim-result");
+  if (result) {
+    result.style.display = "block";
+    result.textContent = `saved ${saved}ms (${pct}% reduction over ${state.simTotalSteps} steps)`;
+  }
+  const status = document.getElementById("sim-status");
+  if (status) status.textContent = "Simulation complete. The summary above is the final comparison.";
+  const liveSaved = document.getElementById("sim-saved-live");
+  if (liveSaved) liveSaved.textContent = `${saved}ms`;
+
+  document.getElementById("stat-saved").textContent = `${pct}%`;
+  document.getElementById("stat-saved-sub").textContent = `${saved}ms over ${state.simTotalSteps} steps`;
+}
+
+// -- INIT ----------------------------------------------------------------
+function resetStatsForMatrix(P = state.matrix) {
+  const result = powerIterate(P);
+  const cached = getTopCacheIndices(result.steadyState, getCacheSlotCount());
+  document.getElementById("stat-k").textContent = "-";
+  document.getElementById("stat-k").className = "stat-value blue";
+  document.getElementById("stat-delta").textContent = "run power iteration";
+  document.getElementById("stat-cache").textContent = `${getCacheSlotCount()} / ${ENDPOINTS.length}`;
+  document.getElementById("stat-cache-sub").textContent = cached.map(i => ENDPOINTS[i]).join(" | ");
+  document.getElementById("stat-latency").textContent = "-";
+  document.getElementById("stat-saved").textContent = "-";
+  document.getElementById("stat-saved-sub").textContent = "complete simulation";
+}
+
+initLayoutResizers();
+initGraph();
+resetStatsForMatrix();
+renderPhase1();
+</script>
+</body>
+</html>
